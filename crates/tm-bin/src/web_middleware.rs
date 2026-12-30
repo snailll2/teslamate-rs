@@ -142,6 +142,15 @@ pub(crate) async fn same_origin_csrf_guard(
                 }
             }
         }
+        // Browsers cannot set `Via` (forbidden request header). The fnOS / FN
+        // Connect app relay forwards WebSocket upgrades to the LAN address while
+        // keeping the relay's public Origin, and WebSocket handshakes carry no
+        // Sec-Fetch-Site hint, so trust Via for WebSocket upgrades only.
+        let via_header_present = req
+            .headers()
+            .get("via")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| !v.trim().is_empty());
         if let Some(origin_val) = req.headers().get(header::ORIGIN) {
             let Ok(origin_raw) = origin_val.to_str() else {
                 return (StatusCode::FORBIDDEN, "Invalid Origin header").into_response();
@@ -164,6 +173,9 @@ pub(crate) async fn same_origin_csrf_guard(
             let Some((origin_auth, origin_https, origin_default_port)) = origin_parsed else {
                 return (StatusCode::FORBIDDEN, "Invalid Origin header").into_response();
             };
+            if is_ws && via_header_present {
+                return next.run(req).await;
+            }
             let forwarded_hdr = rightmost_header_value(req.headers(), "forwarded");
             // Reverse proxies such as fnOS / FN Connect rewrite Host, strip the
             // public port, or convey the public authority via X-Forwarded-* or

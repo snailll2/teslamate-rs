@@ -2303,6 +2303,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn csrf_guard_allows_fn_app_relay_websocket_via_header() {
+        let app = make_test_router();
+
+        // fnOS app relay: WebSocket upgrade keeps the relay Origin but targets the
+        // LAN Host; `Via` is a browser-forbidden header added by the relay.
+        let relay_ws = Request::builder()
+            .method(Method::GET)
+            .uri("/ws/live")
+            .header(header::HOST, "192.0.2.10:4000")
+            .header("via", "1.1 teslamate-relay")
+            .header(header::ORIGIN, "https://relay.example.com:40561")
+            .body(Body::empty())
+            .unwrap();
+        let relay_res = app.clone().oneshot(relay_ws).await.unwrap();
+        assert_ne!(relay_res.status(), StatusCode::FORBIDDEN);
+
+        // Same cross-origin WebSocket without a forwarding intermediary stays blocked.
+        let direct_ws = Request::builder()
+            .method(Method::GET)
+            .uri("/ws/live")
+            .header(header::HOST, "192.0.2.10:4000")
+            .header(header::ORIGIN, "https://relay.example.com:40561")
+            .body(Body::empty())
+            .unwrap();
+        let direct_res = app.oneshot(direct_ws).await.unwrap();
+        assert_eq!(direct_res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
     async fn csrf_guard_handles_sec_fetch_site_same_origin_and_same_site() {
         let app = make_test_router();
 
